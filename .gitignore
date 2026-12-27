@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.venv/
+input/
+input_sim/
+output_charts*/
+*.xlsx

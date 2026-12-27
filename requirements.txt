@@ -1,0 +1,9 @@
+matplotlib
+mplcursors
+numpy
+openpyxl
+pandas
+Pillow
+PyQt6
+scipy
+xlsxwriter
