@@ -453,6 +453,8 @@ class CLTightenCalculator:
 
     transform_outlier_values = staticmethod(transform_johnson_slifker_shapiro_full)
     use_skew_outlier_filter = True
+    outlier_z_threshold = 4.5
+    classify_near_normal = False
 
     def data_prep_for_pattern(self, values):
             """
@@ -579,6 +581,10 @@ class CLTightenCalculator:
             if attribute_cond: 
                 return "Attribute", sk, cb
                 
+            if (self.classify_near_normal and -0.6 <= sk <= 0.6
+                    and category_num <= 250 and category_num / N < 0.2):
+                return "Near Normal", sk, cb
+
             if cb > 0.6 and -0.6 <= sk <= 0.6: 
                 return "Bimodal", sk, cb
                 
@@ -711,10 +717,10 @@ class CLTightenCalculator:
                 
                 # ========== Step 4: 邊界過濾法 (SOP 2.5) ==========
                 print(f"\n    Step 4: 邊界過濾法")
-                normal_mask = z <= 4.5
+                normal_mask = z <= self.outlier_z_threshold
                 outlier_count = (~normal_mask).sum()
                 
-                print(f"    Z > 4.5 的異常點數量: {outlier_count}")
+                print(f"    Z > {self.outlier_z_threshold} 的異常點數量: {outlier_count}")
                 
                 if outlier_count > 0:
                     outlier_z = z[~normal_mask]
@@ -2192,17 +2198,9 @@ class CLTightenCalculator:
 
         # ======= 調整 Y 軸範圍（特殊處理 Constant/Near Constant/Hard Rule）=======
         if pattern in ["Constant", "Near Constant"] or "Hard Rule" in pattern:
-            # Constant/Near Constant/Hard Rule 模式：包含所有點，但合理設定 Y 軸範圍
-            y_data_min = y.min()
-            y_data_max = y.max()
-            
-            # 特殊處理：如果範圍太小（所有點都很接近），適當擴展 Y 軸
-            data_range = y_data_max - y_data_min
-            if data_range < 1e-6:  # 幾乎是常數
-                center = (y_data_min + y_data_max) / 2
-                margin = max(abs(center) * 0.1, 1.0)  # 至少 1 個單位的範圍
-                y_data_min = center - margin
-                y_data_max = center + margin
+            # Let the visible control limits set the scale when the data are flat.
+            y_data_min = valid_data.min()
+            y_data_max = valid_data.max()
             print(f"[{pattern}] 包含所有點，Y 軸範圍: [{y_data_min:.3f}, {y_data_max:.3f}]")
         else:
             # 一般模式：使用四分位數法排除極端值
@@ -2360,9 +2358,29 @@ class CLTightenCalculator:
                 
                 annotations.append((value, f"{combined_label} = {value}", color, weight))
 
-        for y_val, text, color, weight in annotations:
-            ax.text(1.02, y_val, text, transform=ax.get_yaxis_transform(),
-                    color=color, fontsize=9, va='center', fontweight=weight, clip_on=False)
+        # Space labels in display units so close limits remain readable at any scale.
+        annotations.sort(key=lambda label: label[0])
+        transform = ax.get_yaxis_transform()
+        points_per_pixel = 72 / fig.dpi
+        label_gap = 13
+        label_min = ax.bbox.ymin * points_per_pixel + label_gap / 2
+        label_max = ax.bbox.ymax * points_per_pixel - label_gap / 2
+        anchors = [transform.transform((1, value))[1] * points_per_pixel
+                   for value, *_ in annotations]
+        positions = []
+        for anchor in anchors:
+            minimum = positions[-1] + label_gap if positions else label_min
+            positions.append(max(anchor, minimum))
+        for index in range(len(positions) - 1, -1, -1):
+            maximum = positions[index + 1] - label_gap if index + 1 < len(positions) else label_max
+            positions[index] = min(positions[index], maximum)
+
+        for (value, text, color, weight), anchor, position in zip(annotations, anchors, positions):
+            offset = position - anchor
+            connector = dict(arrowstyle='-', color=color, linewidth=0.6) if abs(offset) > 0.5 else None
+            ax.annotate(text, (1, value), xycoords=transform, xytext=(8, offset),
+                        textcoords='offset points', arrowprops=connector, annotation_clip=False,
+                        color=color, fontsize=9, va='center', fontweight=weight)
 
         # ======= 輸出圖檔 - 只保存 PNG 格式 =======
         filename_png = os.path.join(output_dir, f"{chart_info['GroupName']}_{chart_info['ChartName']}.png")
@@ -2774,6 +2792,9 @@ class CLTightenCalculator:
             # 設定格式
             bold = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter'})
             cell_format = workbook.add_format({'align': 'center', 'valign': 'vcenter'})
+            ooc_rate_format = workbook.add_format({
+                'align': 'center', 'valign': 'vcenter', 'num_format': '0.00%',
+            })
             
             # 寫入標題
             for col_idx, col_name in enumerate(columns):
@@ -2820,7 +2841,13 @@ class CLTightenCalculator:
                         if math.isnan(val) or math.isinf(val):
                             val = 'N/A'
                     
-                    worksheet.write(excel_row, col_idx, val, cell_format)
+                    if (col_name in ('Suggest UCL', 'Suggest LCL') and val == 'N/A'
+                            and row.get('Status') in (
+                                'Missing or Invalid Resolution', 'Conflicting Control Limits', 'Invalid Digit',
+                            )):
+                        val = None
+                    write_format = ooc_rate_format if col_name == 'Final OOC Rate' else cell_format
+                    worksheet.write(excel_row, col_idx, val, write_format)
             
             # 關閉工作簿
             workbook.close()

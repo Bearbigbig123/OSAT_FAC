@@ -10031,9 +10031,28 @@ class CLTightenWidget(QtWidgets.QWidget):
                 else:
                     self.clear_layout(child.layout())
         
+        error = result.get('ErrorMessage')
+        if result.get('Status') != 'Success' and isinstance(error, str) and error:
+            status_label = QtWidgets.QLabel(f"{result['Status']}\n{error}")
+            status_label.setWordWrap(True)
+            self.info_layout.addWidget(status_label)
+            self.info_layout.addStretch()
+            return
+
         # === 標題卡片 - 圖表名稱與狀態 ===
         header_card = self.create_header_card(result)
         self.info_layout.addWidget(header_card)
+
+        constraint = result.get('Constraint')
+        if isinstance(constraint, str) and constraint:
+            constraint_label = QtWidgets.QLabel(f"Constraint: {constraint}")
+            constraint_label.setWordWrap(True)
+            self.info_layout.addWidget(constraint_label)
+        ooc_warning = result.get('OOC Warning')
+        if pd.notna(ooc_warning) and ooc_warning:
+            warning_label = QtWidgets.QLabel("⚠ OOC Warning: OOC rate ≥ 0.03%")
+            warning_label.setWordWrap(True)
+            self.info_layout.addWidget(warning_label)
         
         # === 關鍵指標卡片 ===
         metrics_card = self.create_metrics_card(result)
@@ -10126,9 +10145,9 @@ class CLTightenWidget(QtWidgets.QWidget):
         final_ooc = result.get('Final_OOC_Count', 'N/A')
         data_count = result.get('DataCountUsed', 0)
         if pd.notna(result.get('Final OOC Rate', np.nan)):
-            ooc_rate = f"{result['Final OOC Rate']:.1%}"
+            ooc_rate = f"{result['Final OOC Rate']:.2%}"
         else:
-            ooc_rate = f"{(initial_ooc / data_count * 100):.1f}%" if data_count > 0 else "N/A"
+            ooc_rate = f"{initial_ooc / data_count:.2%}" if data_count > 0 else "N/A"
         
         # 處理 Pattern 文字（確保是字符串類型）
         pattern_text = result.get('Pattern', 'N/A')
